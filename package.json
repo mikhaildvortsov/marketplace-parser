@@ -1,0 +1,15 @@
+{
+  "name": "tenderhack-spb-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "cli": "node src/cli.js",
+    "demo": "node src/cli.js \"айфон 15\" --limit 3 --verbose",
+    "demo:json": "node src/cli.js \"айфон 15\" --limit 3 --json",
+    "wb:token-provider": "node src/wb-token-provider.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.60.0"
+  }
+}
