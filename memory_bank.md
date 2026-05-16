@@ -42,6 +42,7 @@
 * **[Session 25]:** Patched provider token resolver to tolerate closed pages/contexts during WB challenge flow by using multi-attempt context recreation plus cookie polling; this removes the immediate `page.waitForTimeout` crash mode seen in runtime logs
 * **[Session 26]:** User re-ran full flow with VPN off and forced token refresh; provider is stable and returns fresh token, but WB `search_api` and internal filters still respond `498`, confirming that token-only auth is not enough and an additional anti-bot challenge signal (likely `x-pow`) is still required
 * **[Session 27]:** Exported and pushed the full project to GitHub repository `mikhaildvortsov/wb-parser` on branch `main`; handoff-ready state now includes backend CLI, WB token-provider, fallback logic, and full test suite
+* **[Session 28]:** Translated `README.md` to Russian for handoff/demo clarity without changing run commands or backend behavior
 
 ## 5. Next Steps
 1. Install `playwright` in runtime environment and run `npm run wb:token-provider`

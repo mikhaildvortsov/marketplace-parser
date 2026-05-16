@@ -1,18 +1,18 @@
 # TenderHack SPB Backend
 
-Backend-only demo for marketplace search.
+Backend-демо для поиска по маркетплейсам (без UI).
 
-## What it does
+## Что делает
 
-- Normalizes search queries
-- Queries four sources: Wildberries, Ozon, Yandex Market, and a dynamic fallback source
-- Deduplicates offers
-- Builds a simple price summary
-- Exposes per-source counts in the result payload and CLI output
-- Keeps partial results when a source fails
-- Falls back to deterministic fixtures when live fetches are blocked
+- Нормализует поисковые запросы
+- Обращается к четырем источникам: Wildberries, Ozon, Яндекс Маркет и динамический fallback-источник
+- Удаляет дубли офферов
+- Строит базовую ценовую сводку
+- Показывает счетчики по источникам в JSON-ответе и в CLI-выводе
+- Возвращает частичный результат, если один из источников недоступен
+- Переходит на детерминированные фикстуры, если live-запросы блокируются
 
-## Run
+## Запуск
 
 ```bash
 node src/cli.js "айфон 15"
@@ -20,16 +20,16 @@ npm run demo
 npm run demo:json
 ```
 
-## CLI flags
+## Флаги CLI
 
-- `--json` - print raw JSON
-- `--verbose` - print per-source execution details
-- `--limit N` - limit the number of offers in the result
-- `--out file` - write JSON output to a file
-- `--sources a,b` - restrict search to specific sources
-- `Per source` in CLI output shows the offers that survived dedupe and any `--limit`
+- `--json` - вывести сырой JSON
+- `--verbose` - вывести подробности выполнения по источникам
+- `--limit N` - ограничить количество офферов в результате
+- `--out file` - записать JSON-результат в файл
+- `--sources a,b` - ограничить поиск конкретными источниками
+- `Per source` в CLI-выводе показывает офферы после дедупликации и применения `--limit`
 
-## Examples
+## Примеры
 
 ```bash
 node src/cli.js "айфон 15" --limit 3 --verbose
@@ -37,13 +37,13 @@ node src/cli.js "ноутбук asus" --json --sources wildberries,ozon
 node src/cli.js "наушники" --out result.json
 ```
 
-## Tests
+## Тесты
 
 ```bash
 node --test
 ```
 
-## Notes
+## Примечания
 
-- Live marketplace pages may be blocked or captcha-gated in this environment.
-- In that case the CLI still returns fallback results instead of failing the whole search.
+- В этой среде live-страницы маркетплейсов могут блокироваться или отдавать captcha.
+- В этом случае CLI возвращает fallback-результаты и не роняет весь поиск.

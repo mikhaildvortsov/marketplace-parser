@@ -38,6 +38,7 @@
 - Session 25: hardened browser token resolver against transient page/context closure (`Target page, context or browser has been closed`): replaced fragile `page.waitForTimeout` with cookie polling loop over multiple context attempts; provider now retries token acquisition instead of failing on first closed-tab challenge cycle.
 - Session 26: validated refreshed local token flow with VPN off: provider successfully refreshes token repeatedly (`refresh_count` increments, no errors, token payload now tied to local IP context), but both WB live endpoints still return `498`; conclusion: `x_wbaas_token` alone is insufficient in this environment and WB requires a valid challenge continuation (`x-pow`/equivalent anti-bot signal) for API access.
 - Session 27: initialized git remote handoff and published the full backend state to `https://github.com/mikhaildvortsov/wb-parser` (`main` branch), including WB token-provider, tests, diagnostics, and project state files for continuation by another developer.
+- Session 28: translated `README.md` fully to Russian while preserving command examples, CLI flags, and behavior notes.
 
 ## Remaining
 - Replace fixture-backed adapters with live Wildberries, Ozon, Yandex Market, and dynamic 4th-source integrations.
