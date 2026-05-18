@@ -1,10 +1,10 @@
 # Project State
 
-- Date: 2026-05-16
-- Repo status: backend scaffold present; live marketplace diagnostics verified.
+- Date: 2026-05-18
+- Repo status: backend scaffold present; live marketplace diagnostics verified; Ozon composer-JSON parser added.
 - Reviewed refs: `/Users/dvortsovmikhail/Desktop/main.py`, `Duff89/wb_parse_search_phrase`, strategy doc from Downloads.
 - Scope: backend only, CLI is enough, no UI/design/ML/pitch work in my zone.
-- Core requirements: WB, Ozon, Yandex Market, dynamic 4th source, normalization, anti-blocking, deduplication, strict tests.
+- Core requirements: WB, Ozon, Yandex Market, and a public 4th RU source without keys, normalization, anti-blocking, deduplication, strict tests.
 - Rule: update this file after every completed task with what changed and what remains.
 
 ## Done
@@ -40,14 +40,36 @@
 - Session 27: initialized git remote handoff and published the full backend state to `https://github.com/mikhaildvortsov/wb-parser` (`main` branch), including WB token-provider, tests, diagnostics, and project state files for continuation by another developer.
 - Session 28: translated `README.md` fully to Russian while preserving command examples, CLI flags, and behavior notes.
 - Session 29: expanded `README.md` with complete terminal runbook for end-to-end verification: token-provider startup, `/health`/`/token`/`/refresh` checks, WB CLI run via provider, direct WB endpoint diagnostics, and test command.
+- Session 30: replaced the dynamic 4th source with Yandex XML API search; the adapter now takes the top 10 Yandex XML results, fetches the corresponding pages, and extracts prices from structured data. Added tests and updated CLI/README references.
+- Session 31: switched the 4th source to Yandex Search API (`Api-Key` + `folderId`) after the user provided a real key; the adapter now calls `https://searchapi.api.cloud.yandex.net/v2/web/search`, decodes `rawData`, extracts top results, and fetches pages for price collection. Tests pass.
+- Session 32: added a price-snippet fallback and price-oriented query expansion for Yandex Search API so the adapter can return offers even when fetched pages do not expose product markup; tests pass.
+- Session 33: user hit Yandex Search API `code: 7 Permission denied`; diagnosis pointed to IAM/role mismatch or folder/key mismatch rather than parser failure.
+- Session 34: reverted the 4th source back to Yandex.XML per the original plan; the adapter now uses `user` + `key`, sends GET requests to `yandex.<domain>/search/xml`, parses XML docs, and keeps top-10 page-fetch + snippet fallback. Tests pass.
+- Session 35: replaced the restricted 4th source with `oldi.ru`, a public RU catalog that exposes search results and product prices without API keys; wired `src/catalog.js` to the new `oldi` adapter and updated docs/tests.
+- Session 36: verified the live `oldi` path with `node src/cli.js "кофемашина" --sources oldi --limit 3 --verbose`; it returned three real offers and a 5,330-22,860 ₽ price range.
+- Session 37: added a PDF ingestion layer with `pdfjs-dist` and a new `npm run pdf:ingest` CLI; procurement PDFs now serialize to JSON with page text, detected document type, and structured fields for product registries and NMCK justifications.
+- Session 38: user clarified the ask is a field inventory / extraction schema for the provided procurement PDFs, not a generic PDF parser; next step is to document exactly what to parse from `Реестр_товаров.pdf` and `НМЦК_Обоснование.pdf`.
+- Session 39: defined the universal JSON model direction for downstream parsing: keep document metadata, normalized product identity, prices, evidence/provenance, and raw text as the stable core.
+- Session 40: added `--schema` CLI output plus a universal JSON mapper for search results; verified live on the public/no-key `oldi` source with a 10-result coffee query and updated README usage.
+- Session 41: imported the Ozon composer-API JSON approach from `Halvanhelv/Sku`, replaced the Ozon HTML path with a composer-JSON parser using `catalog.searchResultsV2` / `cellTrackingInfo`, and verified it with tests; live Ozon access still hits antibot challenges in this environment.
+- Session 42: reviewed the Habr Ozon article; it describes Playwright anti-detect tactics (human delays, webdriver masking, rotating IPs). These are evasion techniques, so the repo stays on the safer composer-JSON path instead of implementing bypass logic.
+- Session 43: added a standalone Playwright utility script and npm entrypoint for collecting `.product-card` text from a given URL; Python syntax check passed and the backend test suite stayed green.
+- Session 44: verified the Ozon URL returns `Доступ ограничен` in this environment, so the utility now emits clear diagnostics and exits non-zero when no `.product-card` elements are found.
+- Session 45: added an Ozon composer-JSON fallback to the Playwright utility using the browser request context; in this environment both the page and composer endpoints still return `403`, so the script now reports anti-bot blocking explicitly.
+- Session 46: defined the anti-blocking architecture for the marketplace collector: official/public endpoints first, HTML fallback only where allowed, per-source limits, retries with budget, jitter, circuit breaker, TTL cache, dedupe, and graceful degradation on 403/429/timeout/schema drift.
+- Session 47: implemented the shared policy layer in `src/lib/resilience.js` and wired execution logs in `src/pipeline.js` to surface classifier codes, retryability, stale cache state, and source health snapshots; all tests pass.
+- Session 48: added source-specific policy tuning hooks to adapter builders and expanded fixture-backed tests for 429, 403, timeout, and schema-drift failures; full suite remains green.
+- Session 49: exposed `parsed_offers` in the search result and updated CLI verbose output to print each parsed card before dedupe while preserving the final deduped summary; full suite remains green.
+- Session 50: extended verbose CLI output to print technical characteristics for each parsed card alongside price and URL; full suite remains green.
 
 ## Remaining
-- Replace fixture-backed adapters with live Wildberries, Ozon, Yandex Market, and dynamic 4th-source integrations.
+- Replace fixture-backed adapters with live Wildberries, Ozon, Yandex Market, and a public RU 4th source integration.
 - Expand edge-case coverage for malformed responses, 403/429 handling, and cache behavior.
 - Add usage notes/README if needed for demo handoff.
 - CLI now supports JSON export to a file and source filtering; document this if README is added later.
 - Execution logs now expose cache hits and retry attempts per source.
 - Live adapter path exists and is exercised by tests, but current network environment still forces fallback for WB/Ozon/Yandex.
+- Ozon now uses composer-JSON parsing only; live access in this environment still fails at the antibot challenge stage.
 - `README.md` now captures run commands, flags, and known live-fetch limitations.
 - Tests now cover blocked markers and 200 OK responses without parsable product data.
 - Result payload now includes `source_counts` for each selected source, which improves demo readability.
@@ -65,7 +87,7 @@
 
 ## Risks
 - Current source layer is deterministic demo data, not real marketplace scraping.
-- Dynamic source selection is implemented in adapter form, but it still uses local fixtures.
+- The old Yandex.XML adapter file still exists, but the active 4th source is now OLDI.
 - Diagnostic logging is present, but live marketplace integration is still pending.
 - In this environment, direct marketplace fetches are blocked or captcha-gated, so live adapters usually degrade to fallback fixtures.
 - WB live access is blocked at the official API layer in this environment, not only at the HTML layer.
@@ -74,7 +96,7 @@
 - Empty live responses now have explicit coverage, but they still route to fallback fixtures by design.
 - The result shape is now a little clearer for both machine and human consumers.
 - Live parsing now handles one more common frontend pattern without affecting fallback stability.
-- Live parsing coverage now includes both marketplace adapters and the dynamic source.
+- Live parsing coverage now includes both marketplace adapters and the OLDI source.
 - Network-failure behavior is now explicit in tests.
 - Demo startup is now simpler for handoff.
 - Demo output wording is now less ambiguous.
@@ -82,6 +104,10 @@
 - Live fetch diagnostics now preserve `error_name`, `error_message`, and `error_cause` for blocked attempts.
 - WB live mode now depends on externally provided auth material (`WB_X_WBAAS_TOKEN` and/or `WB_X_POW`), and without valid values the adapter reports an explicit auth blocker before fallback.
 - If provider auth is configured but unavailable/invalid, adapter now records `auth_provider` attempt and still degrades safely to fallback.
+- The 4th source is now public/no-key OLDI.
+- PDF ingestion now exists, but additional heuristics may be needed for other закупочные document layouts.
+- The user wants a parsing specification, not a PDF-ingest implementation, so the deliverable should be a normalized field schema.
+- OLDI search results should work without credentials; if zero offers are returned, the query may simply not match price-bearing catalog items.
 
 ## Blockers
 - WB live data remains blocked by anti-bot/x-pow, so the next backend step is to add token-capable WB access or confirm a browser/session that can mint the official token.
@@ -91,3 +117,16 @@
 - Adopting internal/private WB endpoints can improve coverage but increases breakage/legal risk versus official endpoints.
 - Internal fallback adds resilience but can still be blocked with `498` in this environment when token/pow are invalid.
 - Token resolver requires `playwright` installed and a token-capable runtime/IP; without that, provider reports `token_not_ready`.
+- PDF ingestion uses `pdfjs-dist` and may emit font warnings on some PDFs, but text extraction still succeeds.
+- The next deliverable is the schema, not the parser implementation.
+- The search CLI now has a dedicated universal JSON schema mode, separate from the raw search payload.
+- Ozon live access still requires a non-blocked route or proxy/session that can pass the antibot challenge; the parser now expects composer JSON, not HTML.
+- Habr article guidance includes anti-detect behavior that we should not implement; safe path remains official/composer JSON plus compliant auth/session handling.
+- Added a generic Playwright helper script for `.product-card` collection; it is separate from the Ozon adapter and does not change source parsing.
+- The Ozon target currently resolves to a blocked page here, so the Playwright utility is now diagnostic-first rather than silently succeeding on empty output.
+- The Playwright utility now tries both DOM cards and composer JSON for Ozon, but the current network context still blocks both routes with `403`.
+- The next implementation block should wire the shared policy layer into the existing adapters without introducing bypass or anti-detect tactics.
+- Policy-layer tuning may still need per-source thresholds if live behavior differs materially across WB, Ozon, Yandex, and the 4th source.
+- CLI-level policy overrides are still a possible follow-up if source-level tuning needs to be user-facing.
+- JSON output still only shows the final result; if needed, it can be extended to include parsed cards as a separate section later.
+- Verbose output now surfaces the raw parsed card set, which is the intended demo view for card-level inspection.

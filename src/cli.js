@@ -2,11 +2,13 @@
 import { writeFile } from 'node:fs/promises';
 import process from 'node:process';
 import { createSearchService } from './pipeline.js';
+import { buildUniversalSearchDocument } from './lib/universal-schema.js';
 
 function parseArgs(argv) {
   const result = {
     query: [],
     json: false,
+    schema: false,
     verbose: false,
     limit: undefined,
     out: undefined,
@@ -17,6 +19,10 @@ function parseArgs(argv) {
     const arg = argv[index];
     if (arg === '--json') {
       result.json = true;
+      continue;
+    }
+    if (arg === '--schema') {
+      result.schema = true;
       continue;
     }
     if (arg === '--verbose') {
@@ -56,10 +62,52 @@ function formatMoney(price, currency = 'RUB') {
   }).format(price);
 }
 
+function formatOfferLine(offer) {
+  const parts = [
+    offer.source,
+    offer.title,
+    formatMoney(offer.price, offer.currency),
+    `score=${offer.relevance_score}`,
+  ];
+
+  if (offer.availability) {
+    parts.push(`availability=${offer.availability}`);
+  }
+
+  if (offer.raw_payload?.retrieval_mode) {
+    parts.push(`mode=${offer.raw_payload.retrieval_mode}`);
+  }
+
+  return parts.join(' | ');
+}
+
+function formatCharacteristics(offer) {
+  const values = new Set();
+
+  for (const feature of offer.features ?? []) {
+    if (feature) values.add(String(feature));
+  }
+
+  const raw = offer.raw_payload ?? {};
+  for (const value of [
+    raw.brand,
+    raw.subjectName,
+    raw.category,
+    raw.deliverySchema,
+    raw.search_result?.category,
+    raw.search_result?.brand,
+    raw.product_page?.availability,
+  ]) {
+    if (value) values.add(String(value));
+  }
+
+  return [...values].join('; ');
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.query) {
-    console.error('Usage: node src/cli.js "<query>" [--json] [--verbose] [--limit N] [--out file] [--sources a,b]');
+    console.error('Usage: node src/cli.js "<query>" [--json] [--schema] [--verbose] [--limit N] [--out file] [--sources a,b]');
     process.exitCode = 1;
     return;
   }
@@ -69,7 +117,10 @@ async function main() {
     limit: args.limit,
     sources: args.sources,
   });
-  const output = JSON.stringify(result, null, 2);
+  const payload = args.schema
+    ? buildUniversalSearchDocument(result, { limit: args.limit ?? 10 })
+    : result;
+  const output = JSON.stringify(payload, null, 2);
 
   if (args.out) {
     await writeFile(args.out, `${output}\n`, 'utf8');
@@ -86,9 +137,15 @@ async function main() {
         : `error=${entry.message}`;
       console.error(`  ${entry.source}: ${entry.status} mode=${entry.mode} attempts=${entry.attempts} cache=${entry.cache_hit ? 'hit' : 'miss'} ${details}`);
     }
+    console.error(`Parsed cards: ${result.parsed_offers.length}`);
+    for (const offer of result.parsed_offers) {
+      console.error(`  ${formatOfferLine(offer)}`);
+      console.error(`    characteristics: ${formatCharacteristics(offer) || 'n/a'}`);
+      console.error(`    ${offer.product_url}`);
+    }
   }
 
-  if (args.json) {
+  if (args.json || args.schema) {
     process.stdout.write(`${output}\n`);
     return;
   }

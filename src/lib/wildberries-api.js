@@ -305,9 +305,10 @@ async function fetchInternalCatalogOffers({
   limit,
   internalMaxPages,
   internalMaxRanges,
+  timeoutMs,
 }) {
   const filtersUrl = buildInternalSearchUrl(normalizedQuery.normalized, { resultset: 'filters' });
-  const filtersResponse = await fetchJson(filtersUrl, { fetchImpl, headers });
+  const filtersResponse = await fetchJson(filtersUrl, { fetchImpl, headers, timeoutMs });
   attempts.push(normalizeAttempt('internal_filters', filtersResponse, filtersUrl));
 
   if (!filtersResponse.ok || filtersResponse.blocked || !filtersResponse.json) {
@@ -326,7 +327,7 @@ async function fetchInternalCatalogOffers({
         minPriceU: range?.minPriceU,
         maxPriceU: range?.maxPriceU,
       });
-      const catalogResponse = await fetchJson(catalogUrl, { fetchImpl, headers });
+      const catalogResponse = await fetchJson(catalogUrl, { fetchImpl, headers, timeoutMs });
       attempts.push(normalizeAttempt('internal_catalog', catalogResponse, catalogUrl));
 
       if (!catalogResponse.ok || catalogResponse.blocked || !catalogResponse.json) {
@@ -385,6 +386,7 @@ export async function fetchWildberriesOffers({
   authProviderUrl = process.env.WB_AUTH_PROVIDER_URL,
   authProviderToken = process.env.WB_AUTH_PROVIDER_TOKEN,
   limit = 24,
+  timeoutMs = 15000,
   internalFallback = process.env.WB_INTERNAL_FALLBACK !== '0',
   internalMaxPages = 3,
   internalMaxRanges = 6,
@@ -395,6 +397,7 @@ export async function fetchWildberriesOffers({
     const providerResponse = await fetchAuthEnvelope(authProviderUrl, {
       fetchImpl,
       bearerToken: authProviderToken,
+      timeoutMs,
     });
 
     attempts.push({
@@ -439,7 +442,7 @@ export async function fetchWildberriesOffers({
 
   const headers = buildAuthHeaders({ token, cookie, pow });
   const searchUrl = `https://www.wildberries.ru/webapi/search/data?query=${encodeURIComponent(normalizedQuery.normalized)}`;
-  const searchResponse = await fetchJson(searchUrl, { fetchImpl, headers });
+  const searchResponse = await fetchJson(searchUrl, { fetchImpl, headers, timeoutMs });
   attempts.push(normalizeAttempt('search_api', searchResponse, searchUrl));
 
   const canUseSearchProducts = searchResponse.ok && !searchResponse.blocked && searchResponse.json;
@@ -463,6 +466,7 @@ export async function fetchWildberriesOffers({
       limit,
       internalMaxPages,
       internalMaxRanges,
+      timeoutMs,
     });
 
     const internalOffers = internalProducts
@@ -495,7 +499,7 @@ export async function fetchWildberriesOffers({
   }
 
   const cardsUrl = buildCardsUrl(productIds);
-  const cardsResponse = await fetchJson(cardsUrl, { fetchImpl, headers });
+  const cardsResponse = await fetchJson(cardsUrl, { fetchImpl, headers, timeoutMs });
   attempts.push(normalizeAttempt('cards_api', cardsResponse, cardsUrl));
 
   const cardProducts = cardsResponse.ok && !cardsResponse.blocked && cardsResponse.json
@@ -515,6 +519,7 @@ export async function fetchWildberriesOffers({
       limit,
       internalMaxPages,
       internalMaxRanges,
+      timeoutMs,
     });
     retrievalMode = 'live_wb_internal_api';
   }

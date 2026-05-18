@@ -1,6 +1,7 @@
 import { scoreOffer } from './lib/query.js';
-import { fetchAndParseOffers } from './lib/product-pages.js';
+import { fetchAndParseOffers, fetchAndParseOzonOffers } from './lib/product-pages.js';
 import { fetchWildberriesOffers } from './lib/wildberries-api.js';
+import { fetchOldiOffers } from './lib/oldi.js';
 
 const wbItems = [
   {
@@ -92,60 +93,24 @@ const yandexItems = [
   },
 ];
 
-const dynamicCandidates = [
+const runetItems = [
   {
-    name: 'market-runet',
-    urls: (query) => [
-      `https://www.dns-shop.ru/search/?q=${encodeURIComponent(query)}`,
-      `https://www.citilink.ru/search/?text=${encodeURIComponent(query)}`,
-    ],
-    items: [
-      {
-        title: 'Apple iPhone 15 128 GB',
-        price: 79590,
-        image_url: 'https://example.com/runet-iphone15.jpg',
-        product_url: 'https://market-runet.example/iphone-15',
-        features: ['128 GB', 'Black'],
-        currency: 'RUB',
-        availability: 'in_stock',
-      },
-      {
-        title: 'Kitchen Blender Pro 1200W',
-        price: 6790,
-        image_url: 'https://example.com/runet-blender.jpg',
-        product_url: 'https://market-runet.example/blender',
-        features: ['1200W', '5 speeds'],
-        currency: 'RUB',
-        availability: 'in_stock',
-      },
-    ],
+    title: 'Apple iPhone 15 128 GB',
+    price: 79590,
+    image_url: 'https://example.com/runet-iphone15.jpg',
+    product_url: 'https://runet.example/iphone-15',
+    features: ['128 GB', 'Black'],
+    currency: 'RUB',
+    availability: 'in_stock',
   },
   {
-    name: 'shopline-rf',
-    urls: (query) => [
-      `https://www.megamarket.ru/catalog/search?query=${encodeURIComponent(query)}`,
-      `https://www.ozon.ru/search/?text=${encodeURIComponent(query)}`,
-    ],
-    items: [
-      {
-        title: 'iPhone 15 128GB Apple',
-        price: 80790,
-        image_url: 'https://example.com/shopline-iphone15.jpg',
-        product_url: 'https://shopline-rf.example/iphone-15',
-        features: ['128 GB', 'Black'],
-        currency: 'RUB',
-        availability: 'in_stock',
-      },
-      {
-        title: 'Samsung Galaxy S24 256GB',
-        price: 92590,
-        image_url: 'https://example.com/shopline-s24.jpg',
-        product_url: 'https://shopline-rf.example/galaxy-s24',
-        features: ['256 GB', 'Silver'],
-        currency: 'RUB',
-        availability: 'in_stock',
-      },
-    ],
+    title: 'Kitchen Blender Pro 1200W',
+    price: 6790,
+    image_url: 'https://example.com/runet-blender.jpg',
+    product_url: 'https://runet.example/blender',
+    features: ['1200W', '5 speeds'],
+    currency: 'RUB',
+    availability: 'in_stock',
   },
 ];
 
@@ -184,7 +149,7 @@ function createFallbackAdapter(source, items) {
   };
 }
 
-function createHybridAdapter({ source, liveUrls, fallbackItems, fetchImpl }) {
+function createHybridAdapter({ source, liveUrls, fallbackItems, fetchImpl, parser, timeoutMs }) {
   const fallbackAdapter = createFallbackAdapter(source, fallbackItems);
 
   return {
@@ -195,6 +160,8 @@ function createHybridAdapter({ source, liveUrls, fallbackItems, fetchImpl }) {
         normalizedQuery,
         urls: liveUrls(normalizedQuery.normalized),
         fetchImpl,
+        parser,
+        timeoutMs,
       });
 
       if (liveResult.liveHit && liveResult.offers.length > 0) {
@@ -222,11 +189,53 @@ function createHybridAdapter({ source, liveUrls, fallbackItems, fetchImpl }) {
   };
 }
 
+function createOzonAdapter({ fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
+  const fallbackAdapter = createFallbackAdapter('ozon', ozonItems);
+
+  return {
+    name: 'ozon',
+    async search(normalizedQuery) {
+      const liveResult = await fetchAndParseOzonOffers({
+        normalizedQuery,
+        fetchImpl,
+        timeoutMs,
+      });
+
+      if (liveResult.liveHit && liveResult.offers.length > 0) {
+        return liveResult.offers;
+      }
+
+      const fallbackOffers = await fallbackAdapter.search(normalizedQuery);
+      if (fallbackOffers.length === 0) {
+        return [];
+      }
+
+      const fallbackReason = liveResult.attempts.length > 0
+        ? `ozon api blocked or empty after ${liveResult.attempts.length} attempts`
+        : 'ozon api not attempted';
+
+      return fallbackOffers.map((offer) => ({
+        ...offer,
+        raw_payload: {
+          ...offer.raw_payload,
+          fallback_reason: fallbackReason,
+          live_attempts: liveResult.attempts,
+        },
+      }));
+    },
+  };
+}
+
 function createWildberriesAdapter({
   fetchImpl = globalThis.fetch,
   wbApiToken = process.env.WB_X_WBAAS_TOKEN,
   wbCookie = process.env.WB_COOKIE,
   wbPow = process.env.WB_X_POW,
+  timeoutMs = 15000,
+  limit = 24,
+  internalFallback = process.env.WB_INTERNAL_FALLBACK !== '0',
+  internalMaxPages = 3,
+  internalMaxRanges = 6,
 } = {}) {
   const fallbackAdapter = createFallbackAdapter('wildberries', wbItems);
 
@@ -240,6 +249,11 @@ function createWildberriesAdapter({
         token: wbApiToken,
         cookie: wbCookie,
         pow: wbPow,
+        timeoutMs,
+        limit,
+        internalFallback,
+        internalMaxPages,
+        internalMaxRanges,
       });
 
       if (liveResult.liveHit && liveResult.offers.length > 0) {
@@ -267,76 +281,87 @@ function createWildberriesAdapter({
   };
 }
 
+function createOldiAdapter({
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 15000,
+  limit = 10,
+} = {}) {
+  const fallbackAdapter = createFallbackAdapter('oldi', runetItems);
+
+  return {
+    name: 'oldi',
+    async search(normalizedQuery) {
+      const liveResult = await fetchOldiOffers({
+        normalizedQuery,
+        fetchImpl,
+        limit,
+        timeoutMs,
+      });
+
+      if (liveResult.liveHit && liveResult.offers.length > 0) {
+        return liveResult.offers;
+      }
+
+      const fallbackOffers = await fallbackAdapter.search(normalizedQuery);
+      if (fallbackOffers.length === 0) {
+        return [];
+      }
+
+      const fallbackReason = liveResult.attempts.length > 0
+        ? `oldi blocked or empty after ${liveResult.attempts.length} attempts`
+        : 'oldi not attempted';
+
+      return fallbackOffers.map((offer) => ({
+        ...offer,
+        raw_payload: {
+          ...offer.raw_payload,
+          fallback_reason: fallbackReason,
+          live_attempts: liveResult.attempts,
+        },
+      }));
+    },
+  };
+}
+
 export function buildAdapters({
   fetchImpl = globalThis.fetch,
   wbApiToken = process.env.WB_X_WBAAS_TOKEN,
   wbCookie = process.env.WB_COOKIE,
   wbPow = process.env.WB_X_POW,
+  sourcePolicies = {},
 } = {}) {
+  const wildberriesPolicy = sourcePolicies.wildberries ?? {};
+  const ozonPolicy = sourcePolicies.ozon ?? {};
+  const yandexMarketPolicy = sourcePolicies.yandex_market ?? {};
+  const oldiPolicy = sourcePolicies.oldi ?? {};
+
   return [
     createWildberriesAdapter({
       fetchImpl,
       wbApiToken,
       wbCookie,
       wbPow,
+      timeoutMs: wildberriesPolicy.timeoutMs,
+      limit: wildberriesPolicy.limit,
+      internalFallback: wildberriesPolicy.internalFallback,
+      internalMaxPages: wildberriesPolicy.internalMaxPages,
+      internalMaxRanges: wildberriesPolicy.internalMaxRanges,
     }),
-    createHybridAdapter({
-      source: 'ozon',
-      liveUrls: (query) => [`https://www.ozon.ru/search/?text=${encodeURIComponent(query)}`],
-      fallbackItems: ozonItems,
+    createOzonAdapter({
       fetchImpl,
+      timeoutMs: ozonPolicy.timeoutMs,
     }),
     createHybridAdapter({
       source: 'yandex_market',
       liveUrls: (query) => [`https://market.yandex.ru/search?text=${encodeURIComponent(query)}`],
       fallbackItems: yandexItems,
       fetchImpl,
+      timeoutMs: yandexMarketPolicy.timeoutMs,
     }),
-    createDynamicAdapter({ fetchImpl }),
+    createOldiAdapter({
+      fetchImpl,
+      timeoutMs: oldiPolicy.timeoutMs,
+      limit: oldiPolicy.limit,
+    }),
   ];
-}
-
-function createDynamicAdapter({ fetchImpl = globalThis.fetch } = {}) {
-  return {
-    name: 'dynamic',
-    async search(normalizedQuery) {
-      for (const candidate of dynamicCandidates) {
-        const liveResult = await fetchAndParseOffers({
-          source: 'dynamic',
-          normalizedQuery,
-          urls: candidate.urls(normalizedQuery.normalized),
-          fetchImpl,
-        });
-
-        if (liveResult.liveHit && liveResult.offers.length > 0) {
-          return liveResult.offers.map((offer) => ({
-            ...offer,
-            raw_payload: {
-              ...offer.raw_payload,
-              candidate: candidate.name,
-            },
-          }));
-        }
-
-        const fallbackOffers = candidate.items
-          .map((item) => toOffer('dynamic', item, normalizedQuery, 'fallback'))
-          .filter((offer) => offer.relevance_score >= 20)
-          .sort((a, b) => b.relevance_score - a.relevance_score || a.price - b.price);
-
-        if (fallbackOffers.length > 0) {
-          return fallbackOffers.map((offer) => ({
-            ...offer,
-            raw_payload: {
-              ...offer.raw_payload,
-              candidate: candidate.name,
-              live_attempts: liveResult.attempts,
-              fallback_reason: 'dynamic live source unavailable',
-            },
-          }));
-        }
-      }
-
-      return [];
-    },
-  };
 }

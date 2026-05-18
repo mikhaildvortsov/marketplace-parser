@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createResilientExecutor } from '../src/lib/resilience.js';
+import { classifyError, createCircuitBreaker, createResilientExecutor } from '../src/lib/resilience.js';
 import { createSearchService } from '../src/pipeline.js';
 
 test('createResilientExecutor retries once and then succeeds', async () => {
@@ -9,6 +9,7 @@ test('createResilientExecutor retries once and then succeeds', async () => {
   const executor = createResilientExecutor({
     retries: 1,
     baseDelayMs: 10,
+    jitterFactor: 0,
     sleep: async (ms) => {
       delays.push(ms);
     },
@@ -113,4 +114,85 @@ test('searchProducts exposes execution log and cache hits', async () => {
   assert.equal(first.execution_log[0].cache_hit, false);
   assert.equal(second.execution_log[0].cache_hit, true);
   assert.equal(second.execution_log[0].attempts, 0);
+});
+
+test('classifyError maps block and timeout failures', async () => {
+  assert.deepEqual(classifyError(Object.assign(new Error('nope'), { status: 403 })), {
+    code: 'SOURCE_BLOCKED',
+    retryable: false,
+    status: 403,
+    reason: 'http_block',
+  });
+
+  assert.deepEqual(classifyError(Object.assign(new Error('request timeout'), { name: 'AbortError' })), {
+    code: 'TIMEOUT',
+    retryable: true,
+    status: 0,
+    reason: 'timeout',
+  });
+});
+
+test('createResilientExecutor dedupes concurrent in-flight requests', async () => {
+  let calls = 0;
+  let resolveTask;
+  const taskPromise = new Promise((resolve) => {
+    resolveTask = resolve;
+  });
+
+  const executor = createResilientExecutor({
+    retries: 0,
+    concurrency: 2,
+    perSourceConcurrency: 2,
+  });
+
+  const first = executor.run('dedupe-key', async () => {
+    calls += 1;
+    return taskPromise;
+  }, { source: 'source-a' });
+
+  const second = executor.run('dedupe-key', async () => {
+    calls += 1;
+    return 'unexpected';
+  }, { source: 'source-a' });
+
+  resolveTask(['ok']);
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+
+  assert.equal(calls, 1);
+  assert.equal(firstResult.ok, true);
+  assert.equal(secondResult.ok, true);
+  assert.deepEqual(firstResult.value, ['ok']);
+  assert.deepEqual(secondResult.value, ['ok']);
+});
+
+test('createResilientExecutor opens a circuit breaker after repeated failures', async () => {
+  let now = 0;
+  let calls = 0;
+  const breaker = createCircuitBreaker({
+    threshold: 2,
+    cooldownMs: 1000,
+    now: () => now,
+  });
+  const executor = createResilientExecutor({
+    retries: 0,
+    breaker,
+    now: () => now,
+  });
+
+  const failTask = async () => {
+    calls += 1;
+    const error = new Error('blocked');
+    error.status = 403;
+    throw error;
+  };
+
+  const first = await executor.run('breaker-key', failTask, { source: 'source-b' });
+  const second = await executor.run('breaker-key-2', failTask, { source: 'source-b' });
+  const third = await executor.run('breaker-key-3', failTask, { source: 'source-b' });
+
+  assert.equal(first.ok, false);
+  assert.equal(second.ok, false);
+  assert.equal(third.ok, false);
+  assert.equal(calls, 2);
+  assert.equal(third.error.code, 'CIRCUIT_OPEN');
 });

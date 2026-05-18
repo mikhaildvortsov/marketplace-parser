@@ -229,3 +229,59 @@ test('fetchWildberriesOffers falls back to internal catalog endpoint when cards 
   assert.ok(result.attempts.some((attempt) => attempt.step === 'internal_filters'));
   assert.ok(result.attempts.some((attempt) => attempt.step === 'internal_catalog'));
 });
+
+test('fetchWildberriesOffers falls back on schema drift in search payload', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('/webapi/search/data')) {
+      return {
+        ok: true,
+        status: 200,
+        url,
+        headers: new Headers(),
+        text: async () => JSON.stringify({
+          data: {
+            items: [{ id: 555555, name: 'WB Drift Product' }],
+          },
+        }),
+      };
+    }
+
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const result = await fetchWildberriesOffers({
+    normalizedQuery: normalizeQuery('drift wb'),
+    fetchImpl,
+    token: 'test-token',
+    internalFallback: false,
+  });
+
+  assert.equal(result.liveHit, false);
+  assert.equal(result.offers.length, 0);
+  assert.equal(result.attempts.length, 1);
+  assert.equal(result.attempts[0].step, 'search_api');
+});
+
+test('fetchWildberriesOffers records timeout attempts as blocked and non-fatal', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('/webapi/search/data')) {
+      const error = new Error('timeout');
+      error.name = 'AbortError';
+      throw error;
+    }
+
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const result = await fetchWildberriesOffers({
+    normalizedQuery: normalizeQuery('timeout wb'),
+    fetchImpl,
+    token: 'test-token',
+    internalFallback: false,
+  });
+
+  assert.equal(result.liveHit, false);
+  assert.equal(result.offers.length, 0);
+  assert.equal(result.attempts[0].step, 'search_api');
+  assert.equal(result.attempts[0].error_name, 'AbortError');
+});

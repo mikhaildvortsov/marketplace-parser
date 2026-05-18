@@ -1,8 +1,8 @@
 # Project Memory Bank
 
 ## 1. Current Focus
-* **Active Task:** WB-first official API card access with external auth token path
-* **Status:** In Progress (runtime-blocked for true live data)
+* **Active Task:** Surface parsed cards with price and technical characteristics in CLI verbose output while preserving deduped summary output
+* **Status:** In Progress
 
 ## 2. Tech Stack & Architecture
 * **Stack:** Not yet established in repo; backend CLI is required
@@ -10,8 +10,9 @@
 
 ## 3. Critical Context & Constraints
 * No UI, design, pitch deck, or ML work in this task scope
-* Project requires 4 sources: Wildberries, Ozon, Yandex Market, and a dynamic 4th source
+* Project requires 4 sources: Wildberries, Ozon, Yandex Market, and a public RU 4th source without API keys
 * Must preserve partial results when some sources fail
+* Ozon must use composer/API JSON parsing only; HTML parsing is not allowed
 * `PROJECT_STATE.md` is mandatory and must be updated after completed tasks
 
 ## 4. Decision Log
@@ -44,9 +45,26 @@
 * **[Session 27]:** Exported and pushed the full project to GitHub repository `mikhaildvortsov/wb-parser` on branch `main`; handoff-ready state now includes backend CLI, WB token-provider, fallback logic, and full test suite
 * **[Session 28]:** Translated `README.md` to Russian for handoff/demo clarity without changing run commands or backend behavior
 * **[Session 29]:** Added a full console runbook to `README.md` so another developer can fully test the system: install, provider run, endpoint checks, CLI run, direct WB diagnostics, and tests
+* **[Session 30]:** Replaced the dynamic 4th source with Yandex XML API search; the adapter now uses the top 10 search results, fetches the linked pages, and extracts prices from structured data. Added tests and updated CLI/README references.
+* **[Session 31]:** Switched the 4th source to Yandex Search API (`Api-Key` + `folderId`) after the user provided a real key. The adapter now calls `searchapi.api.cloud.yandex.net/v2/web/search`, decodes `rawData`, extracts top results, and fetches pages for price collection.
+* **[Session 32]:** Added price-snippet fallback and price-oriented query expansion for Yandex Search API so the adapter can return offers even when fetched pages do not expose product markup; tests pass.
+* **[Session 33]:** User hit Yandex Search API `code: 7 Permission denied`; diagnosis pointed to IAM/role mismatch or folder/key mismatch rather than parser failure.
+* **[Session 34]:** Reverted the 4th source back to Yandex.XML per the original plan; the adapter now uses `user` + `key`, sends GET requests to `yandex.<domain>/search/xml`, parses XML docs, and keeps top-10 page-fetch + snippet fallback.
+* **[Session 35]:** Replaced the restricted 4th source with `oldi.ru`, a public RU catalog that exposes search results and prices without API keys; wired the catalog to the new `oldi` adapter and updated docs/tests.
+* **[Session 36]:** Verified the live `oldi` path with `node src/cli.js "кофемашина" --sources oldi --limit 3 --verbose`; the adapter returned three real offers and a 5,330-22,860 ₽ price range.
+* **[Session 37]:** Added a PDF ingestion layer using `pdfjs-dist` plus a new `npm run pdf:ingest` CLI; it serializes procurement PDFs into JSON with per-page text, detected document type, and structured extraction for product registries and NMCK justifications.
+* **[Session 38]:** User clarified they need the extraction spec, not a generic PDF parser; the next deliverable is a field-by-field schema for the provided `Реестр_товаров.pdf` and `НМЦК_Обоснование.pdf`.
+* **[Session 39]:** Defined the universal data model direction: stable document metadata, normalized product identity, price/evidence/provenance, and raw text for downstream model extraction
+* **[Session 40]:** Implemented `--schema` output for the live search CLI, mapping query results into a universal JSON shape with `document`, `items`, `top_sources`, and raw provenance fields; verified on `oldi` with a 10-result coffee search
+* **[Session 41]:** Imported the Ozon composer-API JSON approach from `Halvanhelv/Sku`, replaced the Ozon HTML path with a composer-JSON parser using `catalog.searchResultsV2` and `cellTrackingInfo`, and verified the parser with tests; live Ozon access in this environment still stops at the antibot challenge
+* **[Session 42]:** Reviewed the Habr Ozon article; it recommends Playwright-based anti-detect tactics (human delays, webdriver masking, rotating IPs). Those are evasion techniques and will not be implemented; Ozon remains on the composer-JSON path only
+* **[Session 46]:** Defined a source-agnostic anti-blocking strategy: prefer official/public endpoints, enforce per-source rate limits, retries with budget, circuit breakers, TTL cache, dedupe, and graceful degradation; next step is to wire the policy layer into the existing adapters without adding evasion techniques
+* **[Session 47]:** Implemented the shared policy layer in code: added error classification, per-source concurrency, in-flight dedupe, circuit breaker, stale-cache support, and health snapshots; tests pass
+* **[Session 48]:** Added source-specific policy tuning hooks to adapter builders and expanded fixture-backed tests for 429, 403, timeout, and schema-drift failures; full test suite remains green
+* **[Session 49]:** Exposed `parsed_offers` in the search result and made CLI verbose mode print every parsed card before dedupe; tests pass
+* **[Session 50]:** Extended verbose CLI output to print technical characteristics for each parsed card alongside price and URL; tests remain green
 
 ## 5. Next Steps
-1. Install `playwright` in runtime environment and run `npm run wb:token-provider`
-2. Configure `WB_AUTH_PROVIDER_URL` (and optional bearer secret) for the main backend process
-3. Re-run WB live checks and confirm either official or internal WB path returns `200` with non-empty products
-4. Keep `PROJECT_STATE.md` and `memory_bank.md` updated after each completed block
+1. Decide whether JSON mode should also surface parsed cards in a separate top-level section
+2. Keep `PROJECT_STATE.md` and `memory_bank.md` updated after each completed block
+    
