@@ -1,44 +1,148 @@
-# TenderHack SPB Backend
+# marketplace-parser
 
-Backend-демо для поиска по маркетплейсам (без UI).
+Node.js-парсер маркетплейсов: Wildberries, Ozon, Яндекс Маркет, OLDI.
+Собирает офферы с характеристиками товаров, нормализует, дедублирует, возвращает JSON.
 
-## Что делает
+## Требования
 
-- Нормализует поисковые запросы
-- Обращается к четырем источникам: Wildberries, Ozon, Яндекс Маркет и OLDI (Рунет)
-- Удаляет дубли офферов
-- Строит базовую ценовую сводку
-- Показывает счетчики по источникам в JSON-ответе и в CLI-выводе
-- Возвращает частичный результат, если один из источников недоступен
-- Переходит на детерминированные фикстуры, если live-запросы блокируются
-- Для 4-го источника не нужны ключи: `oldi.ru` отдает публичную выдачу, адаптер берет top-10 результатов поиска и затем собирает цены с найденных страниц
+- Node.js 20+
+- Docker (для антидетект-браузера)
+
+## Установка
+
+```bash
+git clone https://github.com/mikhaildvortsov/marketplace-parser.git
+cd marketplace-parser
+npm install
+```
+
+## Антидетект-браузер (обязательно для Ozon / ЯМ / WB)
+
+Маркетплейсы блокируют обычные headless-браузеры. Используется [camofox-browser](https://github.com/jo-inc/camofox-browser) — Firefox с антидетектом на уровне C++.
+
+```bash
+# Запустить контейнер (один раз)
+docker run -d --name stealth-browser -p 9377:9377 ghcr.io/jo-inc/camofox-browser:latest
+
+# Проверить статус
+curl -sS http://127.0.0.1:9377/health
+# Ожидаемый ответ: {"ok":true,"browserConnected":true,...}
+```
+
+Остановить контейнер:
+```bash
+docker rm -f stealth-browser
+```
+
+## Переменные окружения
+
+Создайте файл `.env` в корне проекта:
+
+```env
+# URL антидетект-браузера (по умолчанию http://127.0.0.1:9377)
+STEALTH_BROWSER_URL=http://127.0.0.1:9377
+
+# Прокси для обхода блокировок по IP (опционально, но рекомендуется)
+# HTTPS_PROXY=http://user:pass@proxy-host:port
+
+# Включить/отключить stealth-браузер (по умолчанию включён)
+# USE_PLAYWRIGHT=0
+
+# Таймаут stealth-браузера в мс (по умолчанию 90000)
+# PLAYWRIGHT_TIMEOUT=90000
+```
+
+> **Важно про IP:** датацентровые IP блокируются WB и Ozon по ASN.
+> Для стабильной работы нужен резидентный прокси (`HTTPS_PROXY`).
+> OLDI работает без ограничений, YM работает с большинства IP через stealth-браузер.
 
 ## Запуск
 
 ```bash
-node src/cli.js "айфон 15"
-npm run demo
-npm run demo:json
-npm run demo:schema
+# Базовый поиск
+node src/cli.js "кофемашина"
+
+# С ограничением и форматом JSON
+node src/cli.js "кофемашина" --limit 10 --json
+
+# Только определённые источники
+node src/cli.js "кофемашина" --sources wildberries,ozon
+
+# Вывод в файл
+node src/cli.js "кофемашина" --out result.json
+
+# Универсальная JSON-схема
+node src/cli.js "кофемашина" --schema --limit 10
 ```
 
 ## Флаги CLI
 
-- `--json` - вывести сырой JSON
-- `--schema` - вывести универсальную JSON-схему с top-10 офферами
-- `--verbose` - вывести подробности выполнения по источникам
-- `--limit N` - ограничить количество офферов в результате
-- `--out file` - записать JSON-результат в файл
-- `--sources a,b` - ограничить поиск конкретными источниками
-- `Per source` в CLI-выводе показывает офферы после дедупликации и применения `--limit`
+| Флаг | Описание |
+|------|----------|
+| `--json` | Вывести сырой JSON |
+| `--schema` | Универсальная схема с top-N офферами |
+| `--verbose` | Подробности по источникам |
+| `--limit N` | Ограничить количество офферов |
+| `--out file` | Записать результат в файл |
+| `--sources a,b` | Искать только в указанных источниках |
 
-## Примеры
+## Структура оффера
 
-```bash
-node src/cli.js "айфон 15" --limit 3 --verbose
-node src/cli.js "ноутбук asus" --json --sources wildberries,ozon
-node src/cli.js "наушники" --out result.json
-node src/cli.js "кофемашина" --schema --limit 10 --sources oldi
+Каждый оффер в результате содержит:
+
+```json
+{
+  "source": "wildberries",
+  "title": "Кофемашина рожковая CT-1160",
+  "price": 3509,
+  "currency": "RUB",
+  "product_url": "https://www.wildberries.ru/catalog/46467713/detail.aspx",
+  "image_url": "",
+  "availability": "unknown",
+  "features": [
+    "Артикул: 46467713",
+    "Гарантийный срок: 1 год",
+    "Мощность устройства (Вт): 800 Вт",
+    "Тип управления: механическое",
+    "Объем емкости для воды: 0.35 л",
+    "Тип капучинатора: ручной",
+    "Материал корпуса: металл; пластик"
+  ],
+  "relevance_score": 50,
+  "fetched_at": "2026-05-22T10:00:00.000Z"
+}
+```
+
+## Как работает сбор характеристик
+
+| Источник | Метод |
+|----------|-------|
+| Wildberries | DOM-парсинг карточки через stealth-браузер (`th.cellKey` + `td.cellValue`) |
+| Ozon | DOM-парсинг `dl/dt/dd` внутри `[data-widget="webCharacteristics"]` |
+| Яндекс Маркет | DOM-парсинг `[data-auto="product-spec"]` пар |
+| OLDI | Берётся из структуры каталога (без дополнительного запроса) |
+
+Характеристики собираются с карточек товаров параллельно для топ-5 офферов каждого источника.
+
+## Архитектура
+
+```
+src/
+├── cli.js               # CLI-точка входа
+├── pipeline.js          # Оркестрация: источники → дедупликация → сводка
+├── catalog.js           # Адаптеры источников
+├── dedupe.js            # Дедупликация офферов
+├── summary.js           # Ценовая сводка
+└── lib/
+    ├── stealth-browser.js    # REST-клиент camofox-browser
+    ├── stealth-scraper.js    # DOM-парсеры WB/Ozon/YM через stealth-browser
+    ├── item-details.js       # Сбор характеристик с карточек товаров
+    ├── playwright-scraper.js # WB API + Playwright fallback
+    ├── wildberries-api.js    # WB internal API (v18/v9)
+    ├── oldi.js               # OLDI парсер
+    ├── product-pages.js      # HTTP-парсер страниц (fallback)
+    ├── query.js              # Нормализация запросов и скоринг
+    └── universal-schema.js   # Единая JSON-схема ответа
 ```
 
 ## Тесты
@@ -47,70 +151,11 @@ node src/cli.js "кофемашина" --schema --limit 10 --sources oldi
 node --test
 ```
 
-## Парсинг PDF в JSON
+## Источники и ограничения
 
-```bash
-npm run pdf:ingest -- "/Users/dvortsovmikhail/Downloads/Telegram Desktop/Реестр_товаров.pdf" "/Users/dvortsovmikhail/Downloads/Telegram Desktop/НМЦК_Обоснование.pdf" --out procurement.json
-```
+- **Wildberries**: stealth-браузер → WB internal API → fallback. От датацентровых IP блокируется.
+- **Ozon**: stealth-браузер → Ozon API → fallback. Требует резидентного IP или хорошего прокси.
+- **Яндекс Маркет**: stealth-браузер → HTTP-fallback. Работает с большинства IP.
+- **OLDI**: прямой HTTP-парсинг, без авторизации, без ограничений.
 
-Команда сохраняет массив JSON-объектов с:
-- сырым текстом по страницам
-- распознанным типом документа
-- извлечёнными позициями, источниками цен и расчётом НМЦК там, где структура узнаётся
-- fallback-данными для дальнейшей нейросетевой обработки, если структура не распознана
-
-## Playwright-утилита для карточек
-
-```bash
-python3 -m pip install playwright
-python3 -m playwright install chromium
-npm run playwright:collect -- "https://example.com"
-```
-
-Скрипт открывает страницу, использует заданный User-Agent и печатает текст из элементов `.product-card`.
-
-## Примечания
-
-- В этой среде live-страницы маркетплейсов могут блокироваться или отдавать captcha.
-- В этом случае CLI возвращает fallback-результаты и не роняет весь поиск.
-
-## Полная проверка системы (команды)
-
-### 1) Установка и запуск token-provider
-
-```bash
-cd /Users/dvortsovmikhail/Documents/tenderhack_spb
-npm i
-npx playwright install chromium
-WB_BROWSER_HEADLESS=0 WB_TOKEN_PROVIDER_PORT=7071 WB_TOKEN_PROVIDER_HOST=127.0.0.1 npm run wb:token-provider
-```
-
-### 2) Проверка service endpoint-ов provider (во втором терминале)
-
-```bash
-curl -sS http://127.0.0.1:7071/health
-curl -sS -X POST http://127.0.0.1:7071/refresh
-curl -sS http://127.0.0.1:7071/token
-```
-
-### 3) Прогон backend через provider
-
-```bash
-cd /Users/dvortsovmikhail/Documents/tenderhack_spb
-WB_AUTH_PROVIDER_URL=http://127.0.0.1:7071/token node src/cli.js "iphone 15" --json --sources wildberries --limit 2
-```
-
-### 4) Диагностика прямого доступа к WB endpoint-ам
-
-```bash
-curl -sS -D - 'https://www.wildberries.ru/webapi/search/data?query=iphone%2015' -o /tmp/wb_search_body.html
-head -n 30 /tmp/wb_search_body.html
-curl -sS -D - 'https://card.wb.ru/cards/v1/detail?appType=1&curr=rub&dest=-1257786&spp=30&nm=178601980' -o /tmp/wb_card_body.json
-head -n 30 /tmp/wb_card_body.json
-```
-
-### 5) Запуск тестов
-
-```bash
-node --test
-```
+При блокировке источника система возвращает частичный результат (не падает).

@@ -2,6 +2,7 @@ import { scoreOffer } from './lib/query.js';
 import { fetchAndParseOffers, fetchAndParseOzonOffers } from './lib/product-pages.js';
 import { fetchWildberriesOffers } from './lib/wildberries-api.js';
 import { fetchOldiOffers } from './lib/oldi.js';
+import { scrapeWildberries, scrapeOzon, scrapeYandexMarket } from './lib/playwright-scraper.js';
 
 const wbItems = [
   {
@@ -149,52 +150,35 @@ function createFallbackAdapter(source, items) {
   };
 }
 
-function createHybridAdapter({ source, liveUrls, fallbackItems, fetchImpl, parser, timeoutMs }) {
-  const fallbackAdapter = createFallbackAdapter(source, fallbackItems);
 
-  return {
-    name: source,
-    async search(normalizedQuery) {
-      const liveResult = await fetchAndParseOffers({
-        source,
-        normalizedQuery,
-        urls: liveUrls(normalizedQuery.normalized),
-        fetchImpl,
-        parser,
-        timeoutMs,
-      });
-
-      if (liveResult.liveHit && liveResult.offers.length > 0) {
-        return liveResult.offers;
-      }
-
-      const fallbackOffers = await fallbackAdapter.search(normalizedQuery);
-      if (fallbackOffers.length === 0) {
-        return [];
-      }
-
-      const fallbackReason = liveResult.attempts.length > 0
-        ? `live fetch blocked or empty after ${liveResult.attempts.length} attempts`
-        : 'live fetch not attempted';
-
-      return fallbackOffers.map((offer) => ({
-        ...offer,
-        raw_payload: {
-          ...offer.raw_payload,
-          fallback_reason: fallbackReason,
-          live_attempts: liveResult.attempts,
-        },
-      }));
-    },
-  };
-}
-
-function createOzonAdapter({ fetchImpl = globalThis.fetch, timeoutMs = 15000 } = {}) {
+function createOzonAdapter({
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 15000,
+  playwrightTimeoutMs = process.env.PLAYWRIGHT_TIMEOUT ? Number(process.env.PLAYWRIGHT_TIMEOUT) : 90000,
+  proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
+  usePlaywright = process.env.USE_PLAYWRIGHT !== '0',
+} = {}) {
   const fallbackAdapter = createFallbackAdapter('ozon', ozonItems);
 
   return {
     name: 'ozon',
     async search(normalizedQuery) {
+      // Try Playwright first (works on residential IPs)
+      if (usePlaywright) {
+        const pwResult = await scrapeOzon({
+          normalizedQuery,
+          limit: 20,
+          timeoutMs: playwrightTimeoutMs,
+          proxyUrl,
+          enrichSpecs: true,
+        }).catch(() => ({ offers: [], attempts: [], liveHit: false }));
+
+        if (pwResult.liveHit && pwResult.offers.length > 0) {
+          return pwResult.offers;
+        }
+      }
+
+      // Fallback: try Ozon composer-API via HTTP
       const liveResult = await fetchAndParseOzonOffers({
         normalizedQuery,
         fetchImpl,
@@ -236,12 +220,31 @@ function createWildberriesAdapter({
   internalFallback = process.env.WB_INTERNAL_FALLBACK !== '0',
   internalMaxPages = 3,
   internalMaxRanges = 6,
+  playwrightTimeoutMs = process.env.PLAYWRIGHT_TIMEOUT ? Number(process.env.PLAYWRIGHT_TIMEOUT) : 90000,
+  proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
+  usePlaywright = process.env.USE_PLAYWRIGHT !== '0',
 } = {}) {
   const fallbackAdapter = createFallbackAdapter('wildberries', wbItems);
 
   return {
     name: 'wildberries',
     async search(normalizedQuery) {
+      // Try Playwright first — it passes WB antibot challenge on residential IPs
+      if (usePlaywright) {
+        const pwResult = await scrapeWildberries({
+          normalizedQuery,
+          limit,
+          timeoutMs: playwrightTimeoutMs,
+          proxyUrl,
+          enrichSpecs: true,
+        }).catch(() => ({ offers: [], attempts: [], liveHit: false }));
+
+        if (pwResult.liveHit && pwResult.offers.length > 0) {
+          return pwResult.offers;
+        }
+      }
+
+      // Fallback: official WB JSON API (requires WB_X_WBAAS_TOKEN env var)
       const liveResult = await fetchWildberriesOffers({
         source: 'wildberries',
         normalizedQuery,
@@ -323,6 +326,61 @@ function createOldiAdapter({
   };
 }
 
+function createYandexMarketAdapter({
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 15000,
+  playwrightTimeoutMs = process.env.PLAYWRIGHT_TIMEOUT ? Number(process.env.PLAYWRIGHT_TIMEOUT) : 90000,
+  proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
+  usePlaywright = process.env.USE_PLAYWRIGHT !== '0',
+} = {}) {
+  const fallbackAdapter = createFallbackAdapter('yandex_market', yandexItems);
+
+  return {
+    name: 'yandex_market',
+    async search(normalizedQuery) {
+      // Try Playwright first
+      if (usePlaywright) {
+        const pwResult = await scrapeYandexMarket({
+          normalizedQuery,
+          limit: 20,
+          timeoutMs: playwrightTimeoutMs,
+          proxyUrl,
+          enrichSpecs: true,
+        }).catch(() => ({ offers: [], attempts: [], liveHit: false }));
+
+        if (pwResult.liveHit && pwResult.offers.length > 0) {
+          return pwResult.offers;
+        }
+      }
+
+      // HTTP fallback
+      const liveResult = await fetchAndParseOffers({
+        source: 'yandex_market',
+        normalizedQuery,
+        urls: [`https://market.yandex.ru/search?text=${encodeURIComponent(normalizedQuery.normalized)}`],
+        fetchImpl,
+        timeoutMs,
+      });
+
+      if (liveResult.liveHit && liveResult.offers.length > 0) {
+        return liveResult.offers;
+      }
+
+      const fallbackOffers = await fallbackAdapter.search(normalizedQuery);
+      if (fallbackOffers.length === 0) return [];
+
+      const fallbackReason = liveResult.attempts.length > 0
+        ? `yandex market blocked or empty after ${liveResult.attempts.length} attempts`
+        : 'yandex market not attempted';
+
+      return fallbackOffers.map((offer) => ({
+        ...offer,
+        raw_payload: { ...offer.raw_payload, fallback_reason: fallbackReason, live_attempts: liveResult.attempts },
+      }));
+    },
+  };
+}
+
 export function buildAdapters({
   fetchImpl = globalThis.fetch,
   wbApiToken = process.env.WB_X_WBAAS_TOKEN,
@@ -351,10 +409,7 @@ export function buildAdapters({
       fetchImpl,
       timeoutMs: ozonPolicy.timeoutMs,
     }),
-    createHybridAdapter({
-      source: 'yandex_market',
-      liveUrls: (query) => [`https://market.yandex.ru/search?text=${encodeURIComponent(query)}`],
-      fallbackItems: yandexItems,
+    createYandexMarketAdapter({
       fetchImpl,
       timeoutMs: yandexMarketPolicy.timeoutMs,
     }),
