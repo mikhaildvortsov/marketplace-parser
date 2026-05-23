@@ -219,11 +219,11 @@ function toWbOffer(source, product, normalizedQuery, sourceUrl) {
   return item;
 }
 
-function buildCardsUrl(productIds) {
+function buildCardsUrl(productIds, dest = '-1257786') {
   const params = new URLSearchParams({
     appType: '1',
     curr: 'rub',
-    dest: '-1257786',
+    dest: String(dest),
     spp: '30',
     nm: productIds.join(';'),
   });
@@ -235,13 +235,14 @@ function buildInternalSearchUrl(query, {
   resultset = 'catalog',
   minPriceU,
   maxPriceU,
+  dest = '-1275551',
 } = {}) {
   const params = new URLSearchParams({
     ab_testid: 'promo_mask_test_1',
     appType: '1',
     autoselectFilters: 'false',
     curr: 'rub',
-    dest: '-1275551',
+    dest: String(dest),
     hide_dtype: '9',
     hide_vflags: '4294967296',
     inheritFilters: 'false',
@@ -306,8 +307,9 @@ async function fetchInternalCatalogOffers({
   internalMaxPages,
   internalMaxRanges,
   timeoutMs,
+  dest,
 }) {
-  const filtersUrl = buildInternalSearchUrl(normalizedQuery.normalized, { resultset: 'filters' });
+  const filtersUrl = buildInternalSearchUrl(normalizedQuery.normalized, { resultset: 'filters', dest });
   const filtersResponse = await fetchJson(filtersUrl, { fetchImpl, headers, timeoutMs });
   attempts.push(normalizeAttempt('internal_filters', filtersResponse, filtersUrl));
 
@@ -326,6 +328,7 @@ async function fetchInternalCatalogOffers({
         page,
         minPriceU: range?.minPriceU,
         maxPriceU: range?.maxPriceU,
+        dest,
       });
       const catalogResponse = await fetchJson(catalogUrl, { fetchImpl, headers, timeoutMs });
       attempts.push(normalizeAttempt('internal_catalog', catalogResponse, catalogUrl));
@@ -390,6 +393,7 @@ export async function fetchWildberriesOffers({
   internalFallback = process.env.WB_INTERNAL_FALLBACK !== '0',
   internalMaxPages = 3,
   internalMaxRanges = 6,
+  dest,
 } = {}) {
   const attempts = [];
 
@@ -467,6 +471,7 @@ export async function fetchWildberriesOffers({
       internalMaxPages,
       internalMaxRanges,
       timeoutMs,
+      dest,
     });
 
     const internalOffers = internalProducts
@@ -498,7 +503,7 @@ export async function fetchWildberriesOffers({
     };
   }
 
-  const cardsUrl = buildCardsUrl(productIds);
+  const cardsUrl = buildCardsUrl(productIds, dest ?? undefined);
   const cardsResponse = await fetchJson(cardsUrl, { fetchImpl, headers, timeoutMs });
   attempts.push(normalizeAttempt('cards_api', cardsResponse, cardsUrl));
 
@@ -520,6 +525,7 @@ export async function fetchWildberriesOffers({
       internalMaxPages,
       internalMaxRanges,
       timeoutMs,
+      dest,
     });
     retrievalMode = 'live_wb_internal_api';
   }

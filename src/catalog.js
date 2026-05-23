@@ -2,7 +2,8 @@ import { scoreOffer } from './lib/query.js';
 import { fetchAndParseOffers, fetchAndParseOzonOffers } from './lib/product-pages.js';
 import { fetchWildberriesOffers } from './lib/wildberries-api.js';
 import { fetchOldiOffers } from './lib/oldi.js';
-import { scrapeWildberries, scrapeOzon, scrapeYandexMarket } from './lib/playwright-scraper.js';
+import { scrapeWildberriesStealth, scrapeOzonStealth, scrapeYandexMarketStealth } from './lib/stealth-scraper.js';
+import { resolveGeo } from './lib/geo.js';
 
 const wbItems = [
   {
@@ -155,22 +156,22 @@ function createOzonAdapter({
   fetchImpl = globalThis.fetch,
   timeoutMs = 15000,
   playwrightTimeoutMs = process.env.PLAYWRIGHT_TIMEOUT ? Number(process.env.PLAYWRIGHT_TIMEOUT) : 90000,
-  proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
   usePlaywright = process.env.USE_PLAYWRIGHT !== '0',
+  geo = null,
 } = {}) {
   const fallbackAdapter = createFallbackAdapter('ozon', ozonItems);
 
   return {
     name: 'ozon',
     async search(normalizedQuery) {
-      // Try Playwright first (works on residential IPs)
+      // Try stealth-browser first (passes antibot on residential IPs)
       if (usePlaywright) {
-        const pwResult = await scrapeOzon({
+        const pwResult = await scrapeOzonStealth({
           normalizedQuery,
           limit: 20,
           timeoutMs: playwrightTimeoutMs,
-          proxyUrl,
           enrichSpecs: true,
+          geo,
         }).catch(() => ({ offers: [], attempts: [], liveHit: false }));
 
         if (pwResult.liveHit && pwResult.offers.length > 0) {
@@ -221,22 +222,22 @@ function createWildberriesAdapter({
   internalMaxPages = 3,
   internalMaxRanges = 6,
   playwrightTimeoutMs = process.env.PLAYWRIGHT_TIMEOUT ? Number(process.env.PLAYWRIGHT_TIMEOUT) : 90000,
-  proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
   usePlaywright = process.env.USE_PLAYWRIGHT !== '0',
+  geo = null,
 } = {}) {
   const fallbackAdapter = createFallbackAdapter('wildberries', wbItems);
 
   return {
     name: 'wildberries',
     async search(normalizedQuery) {
-      // Try Playwright first — it passes WB antibot challenge on residential IPs
+      // Try stealth-browser first — it passes WB antibot challenge on residential IPs
       if (usePlaywright) {
-        const pwResult = await scrapeWildberries({
+        const pwResult = await scrapeWildberriesStealth({
           normalizedQuery,
           limit,
           timeoutMs: playwrightTimeoutMs,
-          proxyUrl,
           enrichSpecs: true,
+          geo,
         }).catch(() => ({ offers: [], attempts: [], liveHit: false }));
 
         if (pwResult.liveHit && pwResult.offers.length > 0) {
@@ -257,6 +258,7 @@ function createWildberriesAdapter({
         internalFallback,
         internalMaxPages,
         internalMaxRanges,
+        dest: geo?.wbDest,
       });
 
       if (liveResult.liveHit && liveResult.offers.length > 0) {
@@ -330,22 +332,22 @@ function createYandexMarketAdapter({
   fetchImpl = globalThis.fetch,
   timeoutMs = 15000,
   playwrightTimeoutMs = process.env.PLAYWRIGHT_TIMEOUT ? Number(process.env.PLAYWRIGHT_TIMEOUT) : 90000,
-  proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
   usePlaywright = process.env.USE_PLAYWRIGHT !== '0',
+  geo = null,
 } = {}) {
   const fallbackAdapter = createFallbackAdapter('yandex_market', yandexItems);
 
   return {
     name: 'yandex_market',
     async search(normalizedQuery) {
-      // Try Playwright first
+      // Try stealth-browser first
       if (usePlaywright) {
-        const pwResult = await scrapeYandexMarket({
+        const pwResult = await scrapeYandexMarketStealth({
           normalizedQuery,
           limit: 20,
           timeoutMs: playwrightTimeoutMs,
-          proxyUrl,
           enrichSpecs: true,
+          geo,
         }).catch(() => ({ offers: [], attempts: [], liveHit: false }));
 
         if (pwResult.liveHit && pwResult.offers.length > 0) {
@@ -354,10 +356,13 @@ function createYandexMarketAdapter({
       }
 
       // HTTP fallback
+      const lr = geo?.ymLr;
+      const ymUrl = `https://market.yandex.ru/search?text=${encodeURIComponent(normalizedQuery.normalized)}`
+        + (lr ? `&lr=${encodeURIComponent(lr)}&rgn=${encodeURIComponent(lr)}` : '');
       const liveResult = await fetchAndParseOffers({
         source: 'yandex_market',
         normalizedQuery,
-        urls: [`https://market.yandex.ru/search?text=${encodeURIComponent(normalizedQuery.normalized)}`],
+        urls: [ymUrl],
         fetchImpl,
         timeoutMs,
       });
@@ -387,11 +392,16 @@ export function buildAdapters({
   wbCookie = process.env.WB_COOKIE,
   wbPow = process.env.WB_X_POW,
   sourcePolicies = {},
+  city,
+  geo: geoOverride,
 } = {}) {
   const wildberriesPolicy = sourcePolicies.wildberries ?? {};
   const ozonPolicy = sourcePolicies.ozon ?? {};
   const yandexMarketPolicy = sourcePolicies.yandex_market ?? {};
   const oldiPolicy = sourcePolicies.oldi ?? {};
+
+  // Регион можно задать именем (city) или сырыми кодами (geo). Явные коды имеют приоритет.
+  const geo = resolveGeo({ city, ...(geoOverride ?? {}) });
 
   return [
     createWildberriesAdapter({
@@ -404,14 +414,17 @@ export function buildAdapters({
       internalFallback: wildberriesPolicy.internalFallback,
       internalMaxPages: wildberriesPolicy.internalMaxPages,
       internalMaxRanges: wildberriesPolicy.internalMaxRanges,
+      geo,
     }),
     createOzonAdapter({
       fetchImpl,
       timeoutMs: ozonPolicy.timeoutMs,
+      geo,
     }),
     createYandexMarketAdapter({
       fetchImpl,
       timeoutMs: yandexMarketPolicy.timeoutMs,
+      geo,
     }),
     createOldiAdapter({
       fetchImpl,
